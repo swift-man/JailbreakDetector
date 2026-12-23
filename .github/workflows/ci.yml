@@ -5,15 +5,45 @@ on:
   pull_request:
 
 jobs:
+  # macos-14 지원이 끝나 Xcode 15.4 를 쓸 수 없으므로 swift.org 의 Swift 5.10.1 을 설치한다.
+  core-swift-5-10:
+    name: Core (Swift 5.10)
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      SWIFT_PKG_URL: https://download.swift.org/swift-5.10.1-release/xcode/swift-5.10.1-RELEASE/swift-5.10.1-RELEASE-osx.pkg
+      SWIFT_PKG_SHA256: c4e1d693d48c7ffd67724b74ffcbdca0aca05b37d2c41649aab13d2c649d19e7
+      DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
+      # Swift 5.10 은 macOS 15 SDK 를 읽지 못한다. MacOSX14.5.sdk 로 적으면
+      # macOS 15 SDK 헤더가 섞여 실패하므로 MacOSX14.sdk 경로를 그대로 쓴다.
+      SDKROOT: /Library/Developer/CommandLineTools/SDKs/MacOSX14.sdk
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Swift 5.10.1
+        run: |
+          pkg="$RUNNER_TEMP/swift.pkg"
+          curl -fsSL --retry 3 -o "$pkg" "$SWIFT_PKG_URL"
+          echo "$SWIFT_PKG_SHA256  $pkg" | shasum -a 256 -c -
+          installer -pkg "$pkg" -target CurrentUserHomeDirectory
+          echo "$HOME/Library/Developer/Toolchains/swift-5.10.1-RELEASE.xctoolchain/usr/bin" >> "$GITHUB_PATH"
+
+      - name: Show toolchain
+        run: |
+          swift --version
+          swift --version 2>&1 | grep -F 'Swift version 5.10.1'
+
+      - name: Build dependency-free core package
+        run: swift build
+
   core-compatibility:
     name: Core (${{ matrix.toolchain }})
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
         include:
-          - toolchain: Swift 5.10
-            runner: macos-14
-            xcode: /Applications/Xcode_15.4.app/Contents/Developer
           - toolchain: Swift 6.0
             runner: macos-15
             xcode: /Applications/Xcode_16.2.app/Contents/Developer
