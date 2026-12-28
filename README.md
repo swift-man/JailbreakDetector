@@ -106,19 +106,53 @@ import FirebaseCore
 FirebaseApp.configure()
 ```
 
-Report a detected jailbreak from the app-launch flow:
+### Separate detection from launch policy
+
+The detector stops at the first finding. A path or library name alone can be
+ambiguous. In this example, the app checks sandbox writes first and blocks only
+when a write succeeds and the app's blocking switch is enabled. Other findings
+and unexpected check failures allow entry. Cancellation propagates to the caller.
 
 ```swift
+import FirebaseAnalytics
 import JailbreakDetector
 import JailbreakDetectorFirebaseAnalytics
 
-do {
-  try await JailbreakDetector().detect(options: .strict)
-} catch let error as JailbreakDetectionError {
-  JailbreakFirebaseAnalyticsReporter().reportLaunchBlocked(error)
-  throw error
+func shouldBlockLaunch(blockingEnabled: () async -> Bool) async throws -> Bool {
+  let detector = JailbreakDetector()
+  do {
+    try await detector.detect(options: .sandboxWrite)
+    try await detector.detect(options: [.filePathChecks, .dyldScan])
+  } catch let error as JailbreakDetectionError {
+    let event = JailbreakLaunchAnalyticsEvent(error: error)
+    Analytics.logEvent("jailbreak_detected", parameters: event.parameters)
+    guard case .sandboxWriteSucceeded = error, await blockingEnabled() else {
+      return false
+    }
+    try Task.checkCancellation()
+    JailbreakFirebaseAnalyticsReporter().reportLaunchBlocked(error)
+    return true
+  } catch is CancellationError {
+    throw CancellationError()
+  } catch {
+    Analytics.logEvent("jailbreak_check_failed", parameters: nil)
+  }
+  return false
 }
 ```
+
+Use the returned Boolean to choose the blocked screen or normal app content.
+The host app owns the policy. For example, create a Boolean
+`jailbreak_blocking_enabled` in Firebase Remote Config and have
+`blockingEnabled` refresh and read it **before** showing a blocked screen.
+Bound the wait and use the last activated value or an explicit app default
+when offline. To disable blocking, publish `false` and relaunch online.
+The package does not fetch configuration or register the key.
+
+The host can include `ios_version`, `device_model` (hardware model, not the
+user's device name), and `detector_version` in its own events. Count distinct
+users of the block event to measure impact. A blocked launch also emits a
+detection event in this example.
 
 The reporter sends `jailbreak_launch_blocked` with these parameters:
 
