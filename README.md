@@ -106,19 +106,71 @@ import FirebaseCore
 FirebaseApp.configure()
 ```
 
-Report a detected jailbreak from the app-launch flow:
+### Separate detection from launch policy
+
+The detector stops at the first finding. A path or library name alone can be
+ambiguous. In this example, the app checks sandbox writes first and blocks only
+when a write succeeds and the app's blocking switch is enabled. Other findings
+and unexpected check failures allow entry. Cancellation propagates to the caller.
 
 ```swift
+import FirebaseAnalytics
 import JailbreakDetector
 import JailbreakDetectorFirebaseAnalytics
 
-do {
-  try await JailbreakDetector().detect(options: .strict)
-} catch let error as JailbreakDetectionError {
-  JailbreakFirebaseAnalyticsReporter().reportLaunchBlocked(error)
-  throw error
+func shouldBlockLaunch(blockingEnabled: () async -> Bool) async throws -> Bool {
+  let detector = JailbreakDetector()
+  do {
+    try await detector.detect(options: .sandboxWrite)
+    try await detector.detect(options: [.filePathChecks, .dyldScan])
+  } catch let error as JailbreakDetectionError {
+    try Task.checkCancellation()
+    let event = JailbreakLaunchAnalyticsEvent(error: error)
+    Analytics.logEvent("jailbreak_detected", parameters: event.parameters)
+    guard case .sandboxWriteSucceeded = error else { return false }
+    let enabled = await blockingEnabled()
+    try Task.checkCancellation()
+    guard enabled else { return false }
+    JailbreakFirebaseAnalyticsReporter().reportLaunchBlocked(error)
+    return true
+  } catch is CancellationError {
+    throw CancellationError()
+  } catch {
+    try Task.checkCancellation()
+    Analytics.logEvent("jailbreak_check_failed", parameters: nil)
+  }
+  try Task.checkCancellation()
+  return false
 }
 ```
+
+Use the returned Boolean to choose the blocked screen or normal app content.
+
+`jailbreak_check_failed` is a fallback for unexpected errors that escape the
+detector. The built-in checks handle denied writes and failed symbolic link
+lookups internally. A zero count does not prove that every check completed.
+
+### Remote Config and emergency unblocking
+
+The host app owns the Boolean `jailbreak_blocking_enabled`. The package does
+not register the key or fetch configuration. In `blockingEnabled`, call
+`fetchAndActivate()` only for a successful sandbox write, before presenting
+the blocked screen. Bound the wait and fall back to the last activated value
+or an explicit app default if the refresh fails or times out.
+
+To disable blocking, publish `false`. The device must fetch and activate the
+new value. Relaunching online can still use a cached `true` if the minimum
+fetch interval has not elapsed or requests are throttled. Choose a
+[`minimumFetchInterval`](https://firebase.google.com/docs/reference/ios/firebaseremoteconfig/api/reference/Classes/FIRRemoteConfigSettings)
+that balances recovery time and request volume. Verify the active value on
+a previously blocked device.
+
+### Measuring launch impact
+
+The host can include `ios_version`, `device_model` (hardware model, not the
+user's device name), and `detector_version` in its own events. Count distinct
+users of the block event to measure impact. A blocked launch also emits a
+detection event in this example.
 
 The reporter sends `jailbreak_launch_blocked` with these parameters:
 
