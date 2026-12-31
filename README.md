@@ -167,18 +167,35 @@ a previously blocked device.
 
 ### Migrating from the single-call `.strict` example
 
-Group events by `app_version` and `build_number` before comparing releases.
-The previous example sent `jailbreak_launch_blocked` for every finding.
-The two-step example sends `jailbreak_detected` for every finding and only
-reports a block when the app denies entry. A drop in block events alone
-does not tell you whether detections fell.
+Group events by `app_version` and `build_number`. Check which event each
+build logged for every finding before comparing releases:
+
+| Launch policy | Event to count for detections |
+| --- | --- |
+| Previous single-call `.strict` example | `jailbreak_launch_blocked` |
+| Two-step example | `jailbreak_detected` |
+
+In the two-step example, use `jailbreak_launch_blocked` only to measure blocks.
+Adding the two event counts would count each blocked launch twice.
+
+Compare detection rates only across builds that used the same checks.
+To match `.strict` in release builds, include the environment check below.
+Divide detections by launch check attempts for each build. Count one
+attempt per invocation of `shouldBlockLaunch`, even if it calls `detect` twice.
+The examples do not log attempts. Only calculate rates if the host app
+recorded attempts consistently in both builds and each has a nonzero count.
+
+For example, 10 detections in 1,000 attempts and 20 in 2,000 both give a 1%
+detection rate. If 3 of the 20 detections led to blocks, the newer build's
+block rate is 3 / 2,000 = 0.15%.
 
 Two changes also affect the distribution of `reason_code`:
 
 - **Write priority (`04`).** If a device has a suspicious `/var/jb` symlink
   and a sandbox write succeeds, `.strict` reports the symlink (`08`) first.
   The two-step example reports only the write (`04`). Its share can rise
-  even if nothing changes on the devices.
+  even if nothing changes on the devices. The same shift to `04` can occur
+  for app paths (`01`), system paths (`02`) and other flagged files (`05`).
 - **Environment variables (`07`).** The example uses the default checks,
   which omit `DYLD_*` variables to reduce false positives. To keep observing
   these signals in release builds, replace the second call with the one
