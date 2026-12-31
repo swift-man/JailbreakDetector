@@ -165,6 +165,30 @@ fetch interval has not elapsed or requests are throttled. Choose a
 that balances recovery time and request volume. Verify the active value on
 a previously blocked device.
 
+### Migrating from the single-call `.strict` example
+
+Group events by `app_version` and `build_number` before comparing releases.
+The previous example sent `jailbreak_launch_blocked` for every finding.
+The two-step example sends `jailbreak_detected` for every finding and only
+reports a block when the app denies entry. A drop in block events alone
+does not tell you whether detections fell.
+
+Two changes also affect the distribution of `reason_code`:
+
+- **Write priority (`04`).** If a device has a suspicious `/var/jb` symlink
+  and a sandbox write succeeds, `.strict` reports the symlink (`08`) first.
+  The two-step example reports only the write (`04`). Its share can rise
+  even if nothing changes on the devices.
+- **Environment variables (`07`).** The example uses the default checks,
+  which omit `DYLD_*` variables to reduce false positives. To keep observing
+  these signals in release builds, replace the second call with the one
+  below. A variable alone still allows entry. The detector skips this check
+  when the package is built with `DEBUG`.
+
+```swift
+try await detector.detect(options: [.filePathChecks, .dyldScan, .environmentVariableChecks])
+```
+
 ### Measuring launch impact
 
 The host can include `ios_version`, `device_model` (hardware model, not the
